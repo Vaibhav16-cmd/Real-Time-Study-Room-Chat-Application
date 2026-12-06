@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="rooms-body">
+  <div class="ambient-layer ambient-one"></div>
+  <div class="ambient-layer ambient-three"></div>
   <div class="app-shell">
     <header class="topbar">
       <a class="brand-lockup" href="/rooms">
@@ -19,6 +21,7 @@
       </a>
 
       <div class="topbar-actions">
+        <button class="ai-trigger-btn" type="button" onclick="toggleAiDrawer(true)">✨ AI Study Mentor</button>
         <button class="nav-link" type="button" onclick="goToModeration()">Moderation</button>
         <button class="primary-btn" type="button" onclick="createRoomPrompt()">+ New Room</button>
         <div class="profile-pill">
@@ -32,9 +35,15 @@
     <main class="page-content">
       <section class="rooms-hero-grid">
         <section class="hero-panel compact-hero">
-          <span class="capsule-label">AI-POWERED MODERATION</span>
-          <h1>Pick a room, <span>join in seconds.</span></h1>
-          <p>This is your shared room directory. Join an existing public or private room, or create a new one and enter it immediately.</p>
+          <span class="capsule-label">AI STUDY MENTOR + GUARDIAN</span>
+          <h1>Pick a room, <span>learn faster together.</span></h1>
+          <p>Join an existing public or private study room, launch a focused video sprint, or ask our AI Study Mentor for explanations, math help, and practice quizzes.</p>
+          <div class="energy-ribbon">
+            <span>instant join</span>
+            <span>private access</span>
+            <span>@ai study mentor</span>
+            <span>pomodoro timer</span>
+          </div>
 
           <div class="hero-stat-row">
             <article class="hero-stat-card">
@@ -54,7 +63,7 @@
 
         <aside class="hero-side-card">
           <h2>Find the right room</h2>
-          <p>Use search and filters to join an existing room. Public rooms are instant. Private rooms ask for a password.</p>
+          <p>Use search and filters to join an existing room, or open the AI Mentor anytime for quick study help.</p>
 
           <div class="directory-controls">
             <div class="search-shell">
@@ -68,7 +77,10 @@
             </div>
           </div>
 
-          <button class="primary-btn full-width" type="button" onclick="createRoomPrompt()">Create &amp; Enter Room</button>
+          <div class="side-action-stack">
+            <button class="primary-btn full-width" type="button" onclick="createRoomPrompt()">Create &amp; Enter Room</button>
+            <button class="ghost-btn full-width" type="button" onclick="toggleAiDrawer(true)">✨ Ask AI Study Mentor</button>
+          </div>
         </aside>
       </section>
 
@@ -82,11 +94,53 @@
           <h2>Browse rooms</h2>
           <p>Join any existing room without creating a new one.</p>
         </div>
+        <div class="section-side-note">Type <code>@ai your question</code> inside any room to collaborate with AI.</div>
       </section>
 
       <section id="roomsContainer" class="rooms-grid"></section>
     </main>
   </div>
+
+  <!-- Slide-over AI Study Mentor Drawer -->
+  <aside id="aiDrawer" class="ai-drawer hidden" aria-label="AI Study Mentor">
+    <div class="ai-drawer-backdrop" onclick="toggleAiDrawer(false)"></div>
+    <div class="ai-drawer-panel">
+      <div class="ai-drawer-header">
+        <div>
+          <span class="ai-badge-pill">AI STUDY MENTOR</span>
+          <h2>Your Study Partner</h2>
+          <p>Ask doubts, calculate formulas, generate quizzes, or build a study plan.</p>
+        </div>
+        <button class="modal-close" type="button" onclick="toggleAiDrawer(false)">×</button>
+      </div>
+
+      <div class="ai-mode-bar" id="drawerAiModes">
+        <button class="mode-chip active" type="button" onclick="setAiMode('drawer', 'ask', this)">Ask</button>
+        <button class="mode-chip" type="button" onclick="setAiMode('drawer', 'explain', this)">Explain</button>
+        <button class="mode-chip" type="button" onclick="setAiMode('drawer', 'quiz', this)">Quiz Me</button>
+        <button class="mode-chip" type="button" onclick="setAiMode('drawer', 'plan', this)">Study Plan</button>
+      </div>
+
+      <div class="ai-quick-prompts">
+        <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('drawer', 'Explain Big-O time complexity with an example')">Explain Big-O</button>
+        <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('drawer', 'PostgreSQL vs MongoDB', 'quiz')">Quiz: SQL vs NoSQL</button>
+        <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('drawer', 'Data Structures & Algorithms', 'plan')">50m Study Plan</button>
+        <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('drawer', '(25 * 14) + sqrt(144)')">Solve Math</button>
+      </div>
+
+      <div id="aiDrawerMessages" class="ai-messages-feed">
+        <div class="ai-welcome-card">
+          <strong>Welcome to AI Study Mentor ✨</strong>
+          <p>Ask any question below—math expressions, CS concepts, exam prep, or study strategy. Your recent Q&amp;A is saved automatically.</p>
+        </div>
+      </div>
+
+      <div class="ai-compose-bar">
+        <input id="aiDrawerInput" class="field-input" type="text" placeholder="Ask a study question or topic...">
+        <button id="aiDrawerSendBtn" class="send-btn" type="button" onclick="sendAiPrompt('drawer')">Ask</button>
+      </div>
+    </div>
+  </aside>
 
   <div id="roomModal" class="modal hidden">
     <div class="modal-panel room-modal-panel">
@@ -95,7 +149,7 @@
       <p class="modal-copy">Set up your meeting room. Choose public or private access.</p>
 
       <label for="roomNameInput">Room Name</label>
-      <input id="roomNameInput" class="field-input" type="text" placeholder="e.g. Team Standup">
+      <input id="roomNameInput" class="field-input" type="text" placeholder="e.g. Calculus Exam Prep">
 
       <label for="roomDescInput">Description (optional)</label>
       <textarea id="roomDescInput" class="field-input text-area" placeholder="What is this room about?"></textarea>
@@ -150,7 +204,7 @@
     </div>
   </div>
 
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
   <script src="js/app.js"></script>
 </body>
 </html>
-

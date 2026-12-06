@@ -3,11 +3,16 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
+    "build": "npm --prefix backend install",
+    "start": "npm --prefix backend run start",
     "dev:backend": "npm --prefix backend run dev",
     "start:backend": "npm --prefix backend run start",
     "dev:frontend": "npm --prefix frontend run dev",
-    "start:frontend": "npm --prefix frontend run dev",
+    "start:frontend": "npm --prefix frontend run start",
     "check:backend": "node --check backend/server.js",
     "check:frontend": "node --check frontend/js/app.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
   }
 }

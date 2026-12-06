@@ -1,55 +1,45 @@
-function normalizeUserId(userId) {
-  return userId?.toString?.() || String(userId || "");
-}
+const { query, isValidUuid } = require("../config/db");
 
-function findRoomModerationState(room, userId) {
-  const normalizedUserId = normalizeUserId(userId);
-
-  if (!Array.isArray(room.moderationStates)) {
-    room.moderationStates = [];
+async function isUserBannedFromRoom(roomId, userId, client = null) {
+  if (!isValidUuid(roomId) || !isValidUuid(userId)) {
+    return false;
   }
 
-  return room.moderationStates.find(
-    (item) => normalizeUserId(item.user) === normalizedUserId
+  const { rows } = await query(
+    "SELECT 1 FROM room_banned_users WHERE room_id = $1 AND user_id = $2 LIMIT 1",
+    [roomId, userId],
+    client
   );
+
+  return rows.length > 0;
 }
 
-function getRoomModerationState(room, userId) {
-  let state = findRoomModerationState(room, userId);
-
-  if (!state) {
-    room.moderationStates.push({
-      user: userId,
-      flaggedCount: 0,
-      warningIssuedAt: null,
-      isBanned: false,
-      bannedAt: null,
-      banReason: null,
-      lastFlaggedAt: null
-    });
-    state = room.moderationStates[room.moderationStates.length - 1];
-  }
-
-  return state;
-}
-
-function isUserBannedFromRoom(room, userId) {
-  const normalizedUserId = normalizeUserId(userId);
-
-  return Array.isArray(room.bannedUsers) && room.bannedUsers.some(
-    (item) => normalizeUserId(item.user) === normalizedUserId
+async function applyFlagEscalation(roomId, userId, client = null) {
+  const { rows } = await query(
+    `INSERT INTO room_moderation_states (room_id, user_id, flagged_count, last_flagged_at)
+     VALUES ($1, $2, 1, NOW())
+     ON CONFLICT (room_id, user_id)
+     DO UPDATE SET
+       flagged_count = room_moderation_states.flagged_count + 1,
+       last_flagged_at = NOW()
+     RETURNING flagged_count`,
+    [roomId, userId],
+    client
   );
-}
 
-function applyFlagEscalation(room, userId) {
-  const state = getRoomModerationState(room, userId);
-  state.flaggedCount += 1;
-  state.lastFlaggedAt = new Date();
+  const strikeCount = rows[0].flagged_count;
 
-  if (state.flaggedCount === 3) {
-    state.warningIssuedAt = new Date();
+  if (strikeCount === 3) {
+    await query(
+      `UPDATE room_moderation_states
+       SET warning_issued_at = NOW()
+       WHERE room_id = $1 AND user_id = $2`,
+      [roomId, userId],
+      client
+    );
+
     return {
-      state,
+      strikeCount,
       actionTaken: "warning_auto_removed",
       nextStatus: "removed",
       warning: "AI Guardian warning: one more violation in this room will get you kicked and banned.",
@@ -57,25 +47,35 @@ function applyFlagEscalation(room, userId) {
     };
   }
 
-  if (state.flaggedCount >= 4) {
-    state.isBanned = true;
-    state.bannedAt = new Date();
-    state.banReason = "Repeated AI moderation violations in this room";
+  if (strikeCount >= 4) {
+    const banReason = "Repeated AI moderation violations in this room";
 
-    if (!Array.isArray(room.bannedUsers)) {
-      room.bannedUsers = [];
-    }
+    await query(
+      `UPDATE room_moderation_states
+       SET is_banned = TRUE,
+           banned_at = NOW(),
+           ban_reason = $3
+       WHERE room_id = $1 AND user_id = $2`,
+      [roomId, userId, banReason],
+      client
+    );
 
-    if (!isUserBannedFromRoom(room, userId)) {
-      room.bannedUsers.push({
-        user: userId,
-        bannedAt: new Date(),
-        reason: state.banReason
-      });
-    }
+    await query(
+      `INSERT INTO room_banned_users (room_id, user_id, banned_at, reason)
+       VALUES ($1, $2, NOW(), $3)
+       ON CONFLICT (room_id, user_id) DO NOTHING`,
+      [roomId, userId, banReason],
+      client
+    );
+
+    await query(
+      "DELETE FROM room_members WHERE room_id = $1 AND user_id = $2",
+      [roomId, userId],
+      client
+    );
 
     return {
-      state,
+      strikeCount,
       actionTaken: "banned_auto_removed",
       nextStatus: "removed",
       warning: "AI Guardian removed you from this room and banned you after repeated violations.",
@@ -84,7 +84,7 @@ function applyFlagEscalation(room, userId) {
   }
 
   return {
-    state,
+    strikeCount,
     actionTaken: "flagged",
     nextStatus: "flagged",
     warning: null,
@@ -93,8 +93,6 @@ function applyFlagEscalation(room, userId) {
 }
 
 module.exports = {
-  findRoomModerationState,
-  getRoomModerationState,
   isUserBannedFromRoom,
   applyFlagEscalation
 };

@@ -1,40 +1,11 @@
 ﻿const Message = require("../models/Message");
 const ModerationLog = require("../models/ModerationLog");
+const { isValidUuid, withTransaction } = require("../config/db");
 
 exports.getModerationDashboard = async (req, res) => {
   try {
-    const [messages, flaggedMessages] = await Promise.all([
-      Message.find()
-        .populate("sender", "name")
-        .populate("room", "name")
-        .sort({ createdAt: -1 }),
-      Message.find({ "moderation.status": "flagged" })
-        .populate("sender", "name")
-        .populate("room", "name")
-        .sort({ createdAt: -1 })
-    ]);
-
-    const summary = {
-      total: messages.length,
-      approved: 0,
-      flagged: 0,
-      removed: 0,
-      categories: {}
-    };
-
-    messages.forEach((message) => {
-      const status = message.moderation?.status || "approved";
-      summary[status] += 1;
-    });
-
-    flaggedMessages.forEach((message) => {
-      const category = message.moderation?.category;
-      if (category) {
-        summary.categories[category] = (summary.categories[category] || 0) + 1;
-      }
-    });
-
-    res.json({ summary, flaggedMessages });
+    const dashboard = await Message.getModerationDashboardData();
+    res.json(dashboard);
   } catch (error) {
     console.error("Get Moderation Dashboard Error:", error);
     res.status(500).json({ message: "Server error" });
@@ -42,39 +13,42 @@ exports.getModerationDashboard = async (req, res) => {
 };
 
 async function updateMessageStatus(req, res, nextStatus, actionTaken) {
-  const message = await Message.findById(req.params.id)
-    .populate("sender", "name")
-    .populate("room", "name");
-
-  if (!message) {
+  if (!isValidUuid(req.params.id)) {
     return res.status(404).json({ message: "Message not found" });
   }
 
-  if (!message.moderation) {
-    message.moderation = {
-      status: "approved",
-      category: null,
-      reason: null,
-      score: 0,
-      reviewedAt: null
-    };
-  }
+  const updated = await withTransaction(async (client) => {
+    const message = await Message.updateModeration(
+      req.params.id,
+      { status: nextStatus, reviewedAt: new Date() },
+      client
+    );
 
-  message.moderation.status = nextStatus;
-  message.moderation.reviewedAt = new Date();
-  await message.save();
+    if (!message) {
+      return null;
+    }
 
-  await ModerationLog.create({
-    message: message._id,
-    room: message.room?._id,
-    sender: message.sender?._id,
-    category: message.moderation?.category,
-    reason: message.moderation?.reason,
-    actionTaken,
-    status: nextStatus
+    await ModerationLog.create(
+      {
+        message: message.id,
+        room: message.room?.id || message.room,
+        sender: message.sender?.id || message.sender,
+        category: message.moderation?.category,
+        reason: message.moderation?.reason,
+        actionTaken,
+        status: nextStatus
+      },
+      client
+    );
+
+    return message;
   });
 
-  res.json(message);
+  if (!updated) {
+    return res.status(404).json({ message: "Message not found" });
+  }
+
+  return res.json(updated);
 }
 
 exports.approveMessage = async (req, res) => {

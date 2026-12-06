@@ -2,8 +2,8 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
-const PORT = 5500;
-const ROOT = __dirname;
+const PORT = process.env.PORT || 5500;
+const ROOT = path.resolve(__dirname);
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -28,8 +28,12 @@ function resolvePath(urlPath) {
   ];
 
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-      return candidate;
+    const resolved = path.resolve(candidate);
+    if (!resolved.startsWith(`${ROOT}${path.sep}`) && resolved !== ROOT) {
+      continue;
+    }
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+      return resolved;
     }
   }
 

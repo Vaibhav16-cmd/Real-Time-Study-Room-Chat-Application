@@ -3,23 +3,101 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NexChat</title>
+  <title>NexChat — Real-Time Study Rooms & AI Mentor</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="landing-body">
-  <main class="landing-shell">
-    <div class="brand-mark large-brand-mark">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 7.5A3.5 3.5 0 0 1 7.5 4h5A3.5 3.5 0 0 1 16 7.5v1.1l2.9-1.86a1.5 1.5 0 0 1 2.31 1.26v7.98a1.5 1.5 0 0 1-2.31 1.26L16 15.4v1.1a3.5 3.5 0 0 1-3.5 3.5h-5A3.5 3.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </div>
-    <h1>NexChat</h1>
-    <p class="subtitle center-text">Video calls, real-time chat, and AI-assisted moderation in one room.</p>
-    <div class="landing-actions">
-      <a class="primary-btn" href="/login">Sign In</a>
-      <a class="ghost-btn" href="/register">Create Account</a>
-    </div>
+  <div class="ambient-layer ambient-one"></div>
+  <div class="ambient-layer ambient-two"></div>
+  <div class="ambient-grid"></div>
+
+  <main class="landing-shell landing-shell-wide">
+    <section class="landing-copy">
+      <div class="brand-mark large-brand-mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7.5A3.5 3.5 0 0 1 7.5 4h5A3.5 3.5 0 0 1 16 7.5v1.1l2.9-1.86a1.5 1.5 0 0 1 2.31 1.26v7.98a1.5 1.5 0 0 1-2.31 1.26L16 15.4v1.1a3.5 3.5 0 0 1-3.5 3.5h-5A3.5 3.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="launch-pill">LIVE STUDY ROOMS • AI STUDY MENTOR • POMODORO FOCUS</div>
+      <h1 class="hero-gradient-title">Study calls that feel alive, smart, and focused in seconds.</h1>
+      <p class="subtitle">NexChat combines live video study rooms, an interactive AI Study Mentor (`@ai`) for doubts, quizzes, and summaries, a built-in focus timer, and AI Guardian safety.</p>
+      <div class="landing-actions">
+        <a class="primary-btn glow-btn" href="/login">Enter NexChat</a>
+        <a class="ghost-btn" href="/register">Create Account</a>
+      </div>
+      <div class="landing-feature-strip">
+        <div class="feature-chip">Real-time video &amp; chat</div>
+        <div class="feature-chip">AI Study Mentor (@ai)</div>
+        <div class="feature-chip">Pomodoro focus timer</div>
+        <div class="feature-chip">AI Guardian safety</div>
+      </div>
+    </section>
+
+    <section class="landing-showcase">
+      <article class="showcase-panel spotlight-card interactive-showcase">
+        <div class="showcase-topline">
+          <span>INTERACTIVE WORKSPACE</span>
+          <span class="live-dot-pill">LIVE</span>
+        </div>
+
+        <div class="showcase-tabs" role="tablist">
+          <button class="showcase-tab active" type="button" onclick="selectLandingPreview('mentor', this)">AI Mentor</button>
+          <button class="showcase-tab" type="button" onclick="selectLandingPreview('room', this)">Live Room</button>
+          <button class="showcase-tab" type="button" onclick="selectLandingPreview('focus', this)">Focus Sprint</button>
+        </div>
+
+        <div id="landingPreviewMentor" class="showcase-pane">
+          <h2>Ask anything—get step-by-step help &amp; quizzes.</h2>
+          <div class="preview-chat-stack">
+            <div class="preview-bubble user-bubble">@ai Explain Big-O vs O(log n) simply</div>
+            <div class="preview-bubble ai-bubble">
+              <strong>AI Study Mentor</strong>
+              <p>Think of <code>O(n)</code> as checking every page of a book one by one, while <code>O(log n)</code> is opening straight to the middle like a dictionary and halving each step.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="landingPreviewRoom" class="showcase-pane hidden">
+          <h2>Focus room, side chat, live study reactions.</h2>
+          <div class="showcase-grid">
+            <div class="showcase-mini-card">
+              <strong>@ai</strong>
+              <span>shared room answers</span>
+            </div>
+            <div class="showcase-mini-card">
+              <strong>P2P</strong>
+              <span>HD video study calls</span>
+            </div>
+            <div class="showcase-mini-card">
+              <strong>👍 ❓</strong>
+              <span>live study reactions</span>
+            </div>
+            <div class="showcase-mini-card">
+              <strong>24/7</strong>
+              <span>AI guardian active</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="landingPreviewFocus" class="showcase-pane hidden">
+          <h2>Built-in Pomodoro sprints keep the room locked in.</h2>
+          <div class="preview-timer-box">
+            <span class="preview-timer-badge">FOCUS SPRINT</span>
+            <strong id="landingDemoTimer">25:00</strong>
+            <p>Alternate 25m deep study with 5m active-recall quizzes.</p>
+          </div>
+        </div>
+
+        <div class="signal-bars" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      </article>
+    </section>
   </main>
+  <script src="js/app.js"></script>
 </body>
 </html>
-

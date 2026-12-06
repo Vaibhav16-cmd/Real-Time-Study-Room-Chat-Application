@@ -1,21 +1,17 @@
-﻿const mongoose = require("mongoose");
+﻿const { query } = require("../config/db");
 
-const moderationLogSchema = new mongoose.Schema(
-  {
-    message: { type: mongoose.Schema.Types.ObjectId, ref: "Message" },
-    room: { type: mongoose.Schema.Types.ObjectId, ref: "Room" },
-    sender: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
-    category: String,
-    reason: String,
-    actionTaken: String,
-    status: {
-      type: String,
-      enum: ["approved", "flagged", "removed"],
-      default: "flagged"
-    }
-  },
-  { timestamps: true }
-);
+async function create({ message, room, sender, category = null, reason = null, actionTaken = null, status = "flagged" }, client = null) {
+  const { rows } = await query(
+    `INSERT INTO moderation_logs (message_id, room_id, sender_id, category, reason, action_taken, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING *`,
+    [message || null, room || null, sender || null, category, reason, actionTaken, status],
+    client
+  );
 
-module.exports = mongoose.model("ModerationLog", moderationLogSchema);
+  return rows[0];
+}
 
+module.exports = {
+  create
+};

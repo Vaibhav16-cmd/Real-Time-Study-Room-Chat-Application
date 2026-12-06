@@ -1,35 +1,76 @@
-const mongoose = require("mongoose");
 const bcrypt = require("bcrypt");
+const { query, isValidUuid } = require("../config/db");
 
-const userSchema = new mongoose.Schema(
-  {
-    name: {
-      type: String,
-      required: true,
-    },
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-    },
-    password: {
-      type: String,
-      required: true,
-    },
-  },
-  { timestamps: true }
-);
+function mapUser(row, includePassword = false) {
+  if (!row) {
+    return null;
+  }
 
-// Hash password before saving
-userSchema.pre("save", async function (next) {
-  if (!this.isModified("password")) return next();
-  this.password = await bcrypt.hash(this.password, 10);
-  next();
-});
+  const user = {
+    _id: row.id,
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 
-// Match password
-userSchema.methods.matchPassword = async function (enteredPassword) {
-  return await bcrypt.compare(enteredPassword, this.password);
+  if (includePassword) {
+    user.password = row.password;
+  }
+
+  return user;
+}
+
+async function findByEmail(email, { includePassword = false } = {}) {
+  const normalized = String(email || "").trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+
+  const { rows } = await query(
+    "SELECT id, name, email, password, created_at, updated_at FROM users WHERE LOWER(email) = $1 LIMIT 1",
+    [normalized]
+  );
+
+  return mapUser(rows[0], includePassword);
+}
+
+async function findById(id, { includePassword = false } = {}) {
+  if (!isValidUuid(id)) {
+    return null;
+  }
+
+  const { rows } = await query(
+    "SELECT id, name, email, password, created_at, updated_at FROM users WHERE id = $1 LIMIT 1",
+    [id]
+  );
+
+  return mapUser(rows[0], includePassword);
+}
+
+async function create({ name, email, password }) {
+  const hashedPassword = await bcrypt.hash(password, 10);
+  const { rows } = await query(
+    `INSERT INTO users (name, email, password)
+     VALUES ($1, $2, $3)
+     RETURNING id, name, email, created_at, updated_at`,
+    [String(name).trim(), String(email).trim().toLowerCase(), hashedPassword]
+  );
+
+  return mapUser(rows[0]);
+}
+
+async function matchPassword(enteredPassword, hashedPassword) {
+  if (!hashedPassword) {
+    return false;
+  }
+  return bcrypt.compare(enteredPassword, hashedPassword);
+}
+
+module.exports = {
+  findByEmail,
+  findById,
+  create,
+  matchPassword
 };
-
-module.exports = mongoose.model("User", userSchema);

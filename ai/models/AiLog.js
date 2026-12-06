@@ -1,12 +1,17 @@
-const mongoose = require("mongoose");
+const { query } = require("../../backend/config/db");
 
-const aiLogSchema = new mongoose.Schema(
-  {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
-    question: String,
-    response: String
-  },
-  { timestamps: true }
-);
+async function create({ user = null, question = null, response = null }, client = null) {
+  const { rows } = await query(
+    `INSERT INTO ai_logs (user_id, question, response)
+     VALUES ($1, $2, $3)
+     RETURNING *`,
+    [user, question, response],
+    client
+  );
 
-module.exports = mongoose.model("AiLog", aiLogSchema);
+  return rows[0];
+}
+
+module.exports = {
+  create
+};

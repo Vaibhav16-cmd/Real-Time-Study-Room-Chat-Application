@@ -1,8 +1,17 @@
 const Room = require("../models/Room");
+const { isValidUuid } = require("../config/db");
 const { isUserBannedFromRoom } = require("../services/roomModerationService");
 
 const normalizeString = (value) => (typeof value === "string" ? value.trim() : "");
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function sanitizeRoom(room) {
+  if (!room) {
+    return room;
+  }
+  const copy = { ...room };
+  delete copy.password;
+  return copy;
+}
 
 exports.createRoom = async (req, res) => {
   try {
@@ -19,10 +28,7 @@ exports.createRoom = async (req, res) => {
       return res.status(400).json({ message: "Password must be at least 4 characters" });
     }
 
-    const existingRoom = await Room.findOne({
-      name: { $regex: `^${escapeRegex(name)}$`, $options: "i" }
-    });
-
+    const existingRoom = await Room.findByNameInsensitive(name);
     if (existingRoom) {
       return res.status(409).json({ message: "A room with this name already exists" });
     }
@@ -32,11 +38,10 @@ exports.createRoom = async (req, res) => {
       description,
       isPrivate,
       password: isPrivate ? password : "",
-      createdBy: req.user._id,
-      members: [req.user._id]
+      createdBy: req.user.id
     });
 
-    res.status(201).json(room);
+    res.status(201).json(sanitizeRoom(room));
   } catch (error) {
     console.error("Create Room Error:", error);
     res.status(500).json({ message: "Server error" });
@@ -45,10 +50,7 @@ exports.createRoom = async (req, res) => {
 
 exports.getRooms = async (req, res) => {
   try {
-    const rooms = await Room.find()
-      .populate("members", "name email")
-      .sort({ createdAt: -1 });
-
+    const rooms = await Room.findAllWithMembers();
     res.json(rooms);
   } catch (error) {
     console.error("Get Rooms Error:", error);
@@ -58,22 +60,29 @@ exports.getRooms = async (req, res) => {
 
 exports.joinRoom = async (req, res) => {
   try {
-    const room = await Room.findById(req.params.id);
+    if (!isValidUuid(req.params.id)) {
+      return res.status(404).json({ message: "Room not found" });
+    }
 
+    const room = await Room.findById(req.params.id, { includePassword: true });
     if (!room) {
       return res.status(404).json({ message: "Room not found" });
     }
 
-    if (isUserBannedFromRoom(room, req.user._id)) {
+    if (await isUserBannedFromRoom(room.id, req.user.id)) {
       return res.status(403).json({ message: "You are banned from this room" });
     }
 
-    if (!room.members.some((member) => member.toString() === req.user._id.toString())) {
-      room.members.push(req.user._id);
-      await room.save();
+    if (room.isPrivate && !Room.isMemberOrCreator(room, req.user.id)) {
+      const password = normalizeString(req.body?.password);
+      if (!password || !(await Room.matchPassword(room, password))) {
+        return res.status(403).json({ message: "Password required to join private room" });
+      }
     }
 
-    res.json(room);
+    await Room.addMember(room.id, req.user.id);
+    const updatedRoom = await Room.findById(room.id);
+    res.json(sanitizeRoom(updatedRoom));
   } catch (error) {
     console.error("Join Room Error:", error);
     res.status(500).json({ message: "Server error" });
@@ -82,18 +91,24 @@ exports.joinRoom = async (req, res) => {
 
 exports.getRoomById = async (req, res) => {
   try {
-    const room = await Room.findById(req.params.id)
-      .populate("members", "name email");
+    if (!isValidUuid(req.params.id)) {
+      return res.status(404).json({ message: "Room not found" });
+    }
 
+    const room = await Room.findById(req.params.id);
     if (!room) {
       return res.status(404).json({ message: "Room not found" });
     }
 
-    if (isUserBannedFromRoom(room, req.user._id)) {
+    if (await isUserBannedFromRoom(room.id, req.user.id)) {
       return res.status(403).json({ message: "You are banned from this room" });
     }
 
-    res.json(room);
+    if (room.isPrivate && !Room.isMemberOrCreator(room, req.user.id)) {
+      return res.status(403).json({ message: "Join this private room with its password first" });
+    }
+
+    res.json(sanitizeRoom(room));
   } catch (error) {
     console.error("Get Room Error:", error);
     res.status(500).json({ message: "Server error" });
@@ -102,18 +117,16 @@ exports.getRoomById = async (req, res) => {
 
 exports.leaveRoom = async (req, res) => {
   try {
-    const room = await Room.findById(req.params.id);
+    if (!isValidUuid(req.params.id)) {
+      return res.status(404).json({ message: "Room not found" });
+    }
 
+    const room = await Room.findById(req.params.id);
     if (!room) {
       return res.status(404).json({ message: "Room not found" });
     }
 
-    room.members = room.members.filter(
-      (member) => member.toString() !== req.user._id.toString()
-    );
-
-    await room.save();
-
+    await Room.removeMember(room.id, req.user.id);
     res.json({ message: "Left room successfully" });
   } catch (error) {
     console.error("Leave Room Error:", error);
@@ -126,25 +139,26 @@ exports.joinPrivateRoom = async (req, res) => {
     const roomId = normalizeString(req.body.roomId);
     const password = normalizeString(req.body.password);
 
-    const room = await Room.findById(roomId);
+    if (!isValidUuid(roomId)) {
+      return res.status(404).json({ message: "Room not found" });
+    }
 
+    const room = await Room.findById(roomId, { includePassword: true });
     if (!room) {
       return res.status(404).json({ message: "Room not found" });
     }
 
-    if (isUserBannedFromRoom(room, req.user._id)) {
+    if (await isUserBannedFromRoom(room.id, req.user.id)) {
       return res.status(403).json({ message: "You are banned from this room" });
     }
 
-    if (!room.isPrivate) {
-      return res.json({ ok: true });
-    }
-
-    if (!(await room.matchPassword(password))) {
+    if (room.isPrivate && !(await Room.matchPassword(room, password))) {
       return res.status(401).json({ message: "Wrong password" });
     }
 
-    res.json({ ok: true });
+    await Room.addMember(room.id, req.user.id);
+    const updatedRoom = await Room.findById(room.id);
+    res.json({ ok: true, room: sanitizeRoom(updatedRoom) });
   } catch (error) {
     console.error("Join Private Room Error:", error);
     res.status(500).json({ message: "Server error" });

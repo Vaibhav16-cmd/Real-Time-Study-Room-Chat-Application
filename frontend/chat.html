@@ -3,15 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NexChat Room</title>
+  <title>NexChat Study Room</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="chat-body">
+  <div class="ambient-layer ambient-one"></div>
+  <div class="ambient-layer ambient-four"></div>
   <div class="room-shell">
     <header class="room-topbar">
-      <button class="back-link" type="button" onclick="goBackToRooms()">Back to rooms</button>
+      <button class="back-link" type="button" onclick="goBackToRooms()">← Back to rooms</button>
       <div class="room-topbar-actions">
         <button id="chatToggleButton" class="icon-circle" type="button" onclick="toggleChatPanel()">Chat</button>
+        <button class="ai-trigger-btn" type="button" onclick="openAiMentorTab()">✨ AI Mentor</button>
         <span class="avatar" id="chatAvatarLetter">V</span>
         <button class="icon-link" type="button" onclick="logout()">Log out</button>
       </div>
@@ -22,29 +25,50 @@
 
       <section id="prejoinView" class="prejoin-layout hidden">
         <div class="preview-card">
+          <div class="preview-status-pill">PRE-JOIN</div>
+          <video id="prejoinVideo" class="prejoin-video hidden" autoplay muted playsinline></video>
           <div class="preview-avatar" id="previewAvatar">V</div>
           <h2 id="previewUserName">User</h2>
-          <p>Camera preview becomes available after you join.</p>
+          <p id="prejoinPreviewHint">Test your camera or join directly when ready.</p>
+          <button id="prejoinTestBtn" class="ghost-btn" type="button" onclick="togglePrejoinPreview()">Test Camera</button>
         </div>
 
         <div class="prejoin-info">
           <h1 id="roomTitle"># Room</h1>
           <div class="presence-card">
-            <div class="presence-icon">PEOPLE</div>
+            <div class="presence-icon">STUDY SESSION</div>
             <strong id="participantStatus">No one else is here yet</strong>
-            <p>Start the call and others can join.</p>
+            <p>Start the call, share live reactions, or type <code>@ai your question</code> in chat for instant study help.</p>
           </div>
-          <button class="primary-btn full-width big-action" type="button" onclick="startCallFlow()">Start Call</button>
-          <p class="subtle-copy">You will be asked for camera and microphone access when you join.</p>
+          <button class="primary-btn full-width big-action glow-btn" type="button" onclick="startCallFlow()">Start Study Session</button>
+          <p class="subtle-copy">You can also join chat &amp; AI Mentor without turning on video.</p>
+          <button class="ghost-btn full-width" type="button" onclick="enterChatOnlyMode()">Enter Room Without Camera</button>
         </div>
       </section>
 
       <section id="callView" class="call-layout hidden">
         <div class="video-stage">
-          <div class="stage-header">
+          <div class="stage-header stage-header-wrap">
             <div>
               <h1 id="callRoomName"># Room</h1>
               <p><span class="online-dot"></span><span id="onlineCount">1 online</span></p>
+            </div>
+
+            <div class="pomodoro-widget" aria-label="Study Focus Timer">
+              <div class="pomodoro-modes">
+                <button class="pomo-mode active" type="button" onclick="setPomodoroPreset(25, 'Focus', this)">25m</button>
+                <button class="pomo-mode" type="button" onclick="setPomodoroPreset(5, 'Break', this)">5m</button>
+                <button class="pomo-mode" type="button" onclick="setPomodoroPreset(15, 'Long Break', this)">15m</button>
+              </div>
+              <div class="pomodoro-readout">
+                <span id="pomodoroLabel">Focus</span>
+                <strong id="pomodoroClock">25:00</strong>
+              </div>
+              <div class="pomodoro-actions">
+                <button id="pomodoroToggleBtn" class="pomo-btn" type="button" onclick="togglePomodoro()">Start</button>
+                <button class="pomo-btn secondary" type="button" onclick="resetPomodoro()">Reset</button>
+              </div>
+              <span id="pomodoroSessions" class="pomo-sessions-badge" title="Completed focus sprints">0 done</span>
             </div>
           </div>
 
@@ -55,37 +79,80 @@
             </div>
           </div>
 
-          <div class="call-controls">
-            <button id="muteButton" class="control-btn" type="button" onclick="toggleMute()">Mute</button>
-            <button id="cameraButton" class="control-btn" type="button" onclick="toggleCamera()">Camera</button>
-            <button class="control-btn participants-btn" type="button"><span id="participantCountBadge">1</span></button>
-            <button class="leave-btn" type="button" onclick="leaveRoom()">Leave</button>
+          <div class="stage-bottom-bar">
+            <div class="study-reactions-bar" aria-label="Quick study reactions">
+              <button class="reaction-pill" type="button" onclick="sendStudyReaction('👍', 'Got it')">👍 Got it</button>
+              <button class="reaction-pill" type="button" onclick="sendStudyReaction('❓', 'Have a doubt')">❓ Doubt</button>
+              <button class="reaction-pill" type="button" onclick="sendStudyReaction('🔥', 'Deep focus')">🔥 Focused</button>
+              <button class="reaction-pill" type="button" onclick="sendStudyReaction('☕', 'Need a break')">☕ Break</button>
+            </div>
+
+            <div class="call-controls">
+              <button id="muteButton" class="control-btn" type="button" onclick="toggleMute()">Mute</button>
+              <button id="cameraButton" class="control-btn" type="button" onclick="toggleCamera()">Camera</button>
+              <button class="control-btn participants-btn" type="button" title="Participants"><span id="participantCountBadge">1</span></button>
+              <button class="leave-btn" type="button" onclick="leaveRoom()">Leave</button>
+            </div>
           </div>
         </div>
 
         <aside id="chatPanel" class="chat-panel">
-          <div class="chat-panel-header">
-            <div>
-              <h2>In-call messages</h2>
-              <p>AI Guardian is moderating this chat</p>
+          <div class="chat-panel-header sidebar-header-tabs">
+            <div class="sidebar-tabs" role="tablist">
+              <button id="tabChatBtn" class="sidebar-tab active" type="button" onclick="switchSidebarTab('chat')">Room Chat</button>
+              <button id="tabAiBtn" class="sidebar-tab" type="button" onclick="switchSidebarTab('ai')">✨ AI Mentor</button>
             </div>
-            <button class="icon-link" type="button" onclick="toggleChatPanel()">Close</button>
+            <button class="icon-link compact-close" type="button" onclick="toggleChatPanel()">Close</button>
           </div>
 
-          <div class="chat-guardian-banner">AI Guardian is moderating this chat.</div>
-          <div id="messages" class="messages-list"></div>
+          <div id="roomChatTab" class="sidebar-tab-pane">
+            <div class="chat-guardian-banner">
+              <span>AI Guardian active • Type <code>@ai</code> to ask AI in group chat</span>
+              <button class="mini-chip-btn" type="button" onclick="insertAiPrefix()">+ @ai</button>
+            </div>
+            <div id="messages" class="messages-list"></div>
+            <div id="aiTypingIndicator" class="ai-typing-indicator hidden">✨ AI Study Mentor is thinking...</div>
 
-          <div class="chat-compose">
-            <input id="msgInput" class="field-input" type="text" placeholder="Message everyone...">
-            <button class="send-btn" type="button" onclick="sendMessage()">Send</button>
+            <div class="chat-compose">
+              <input id="msgInput" class="field-input" type="text" placeholder="Message room or type @ai question...">
+              <button class="send-btn" type="button" onclick="sendMessage()">Send</button>
+            </div>
+          </div>
+
+          <div id="aiMentorTab" class="sidebar-tab-pane hidden">
+            <div class="ai-mode-bar compact-modes" id="roomAiModes">
+              <button class="mode-chip active" type="button" onclick="setAiMode('room', 'ask', this)">Ask</button>
+              <button class="mode-chip" type="button" onclick="setAiMode('room', 'explain', this)">Explain</button>
+              <button class="mode-chip" type="button" onclick="setAiMode('room', 'quiz', this)">Quiz</button>
+              <button class="mode-chip" type="button" onclick="setAiMode('room', 'summarize', this)">Summarize</button>
+              <button class="mode-chip" type="button" onclick="setAiMode('room', 'plan', this)">Plan</button>
+            </div>
+
+            <div class="ai-quick-prompts compact-prompts">
+              <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('room', '', 'summarize')">Summarize Chat</button>
+              <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('room', 'Quiz me on what we are studying', 'quiz')">Quiz Me</button>
+              <button class="quick-prompt-chip" type="button" onclick="submitQuickAiPrompt('room', 'Pomodoro active recall tips', 'ask')">Study Tips</button>
+            </div>
+
+            <div id="roomAiMessages" class="ai-messages-feed">
+              <div class="ai-welcome-card">
+                <strong>Private AI Study Mentor ✨</strong>
+                <p>Ask any doubt, solve math, explain concepts simply, or click <strong>Summarize Chat</strong> to recap the room discussion.</p>
+              </div>
+            </div>
+
+            <div class="ai-compose-bar">
+              <input id="roomAiInput" class="field-input" type="text" placeholder="Ask AI Mentor anything...">
+              <button id="roomAiSendBtn" class="send-btn" type="button" onclick="sendAiPrompt('room')">Ask</button>
+            </div>
           </div>
         </aside>
       </section>
     </main>
   </div>
 
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
   <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
-

@@ -32,6 +32,7 @@ Backend dependencies:
 ```powershell
 cd backend
 npm install
+npm run train:moderation
 ```
 
 Frontend uses the local `frontend/server.js` static server, so Node.js is enough.
@@ -72,6 +73,8 @@ node server.js
 
 ## Notes
 
-- Backend reads Mongo settings from `backend/.env`
+- Backend reads PostgreSQL and auth settings from `backend/.env` (`DATABASE_URL`, `JWT_SECRET`, `PORT`)
+- Schema tables are initialized automatically on startup from `backend/config/schema.sql`
 - Root `.gitignore` ignores dependencies and backend secrets
-- The current codebase is now structured cleanly for GitHub, and can be refactored further toward the `Study-Room-Real` architecture from here
+- The moderation system now supports a local trainable model in `ai/moderation/`
+- Backend serves `frontend/` static files directly so the full app can be deployed as a single Node service (`npm start` from repo root)

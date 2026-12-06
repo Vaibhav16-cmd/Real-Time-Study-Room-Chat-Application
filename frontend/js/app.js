@@ -1,4 +1,24 @@
-﻿const API = "http://localhost:5000";
+﻿const API = (() => {
+  const metaApi = document.querySelector('meta[name="api-base-url"]')?.content?.trim();
+  if (metaApi) {
+    return metaApi.replace(/\/+$/, "");
+  }
+  if (window.NEXCHAT_API_URL) {
+    return String(window.NEXCHAT_API_URL).replace(/\/+$/, "");
+  }
+  if (window.location.port === "5500") {
+    return `${window.location.protocol}//${window.location.hostname}:5000`;
+  }
+  return window.location.origin;
+})();
+
+function clearAuthSession() {
+  token = null;
+  localStorage.removeItem("token");
+  localStorage.removeItem("userId");
+  localStorage.removeItem("userName");
+  localStorage.removeItem("roomId");
+}
 
 let token = localStorage.getItem("token");
 let socket;
@@ -13,6 +33,16 @@ let allRooms = [];
 let roomFilter = "all";
 let roomSearch = "";
 let roomNoticeTimer;
+let prejoinPreviewStream = null;
+let aiModes = { drawer: "ask", room: "ask" };
+let aiHistoryLoaded = false;
+let pomodoroInterval = null;
+let pomodoroSecondsLeft = 25 * 60;
+let pomodoroPresetMinutes = 25;
+let pomodoroModeLabel = "Focus";
+let pomodoroRunning = false;
+let pomodoroCompletedSessions = 0;
+
 const rtcConfig = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -106,6 +136,10 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && options.auth !== false) {
+      clearAuthSession();
+      window.location.href = "/login";
+    }
     throw new Error(data?.message || "Request failed");
   }
 
@@ -476,7 +510,6 @@ async function confirmPrivateJoin() {
     });
 
     closePrivateJoinModal();
-    await request(`/api/rooms/${roomId}/join`, { method: "POST" });
     localStorage.setItem("roomId", roomId);
     window.location.href = "/chat";
   } catch (requestError) {
@@ -615,7 +648,17 @@ async function loadMessages() {
 }
 
 function bindSocket(roomId) {
-  socket = io(API);
+  socket = io(API, {
+    auth: { token }
+  });
+
+  socket.on("connect_error", (error) => {
+    console.error("Socket connection error:", error?.message || error);
+    if (String(error?.message || "").toLowerCase().includes("auth")) {
+      clearAuthSession();
+      window.location.href = "/login";
+    }
+  });
 
   socket.on("connect", () => {
     socket.emit("joinRoom", {
@@ -636,6 +679,20 @@ function bindSocket(roomId) {
 
   socket.on("receiveMessage", (message) => {
     addMessage(message);
+  });
+
+  socket.on("aiRoomMessage", (payload) => {
+    addAiRoomMessage(payload);
+  });
+
+  socket.on("aiTyping", ({ active }) => {
+    document.getElementById("aiTypingIndicator")?.classList.toggle("hidden", !active);
+  });
+
+  socket.on("studyReaction", ({ senderName, emoji, label }) => {
+    const text = `${emoji} ${senderName}${label ? `: ${label}` : ""}`;
+    showToast(text, "reaction");
+    addSystemMessage(text);
   });
 
   socket.on("moderationWarning", ({ message, banned }) => {
@@ -703,8 +760,59 @@ function bindSocket(roomId) {
 }
 
 function ensureCallLayout() {
+  stopPrejoinPreview();
   document.getElementById("prejoinView")?.classList.add("hidden");
   document.getElementById("callView")?.classList.remove("hidden");
+}
+
+function stopPrejoinPreview() {
+  if (!prejoinPreviewStream) {
+    return;
+  }
+  prejoinPreviewStream.getTracks().forEach((track) => track.stop());
+  prejoinPreviewStream = null;
+  const previewVideo = document.getElementById("prejoinVideo");
+  const avatar = document.getElementById("previewAvatar");
+  const btn = document.getElementById("prejoinTestBtn");
+  if (previewVideo) {
+    previewVideo.srcObject = null;
+    previewVideo.classList.add("hidden");
+  }
+  avatar?.classList.remove("hidden");
+  if (btn) {
+    btn.textContent = "Test Camera";
+  }
+}
+
+async function togglePrejoinPreview() {
+  if (prejoinPreviewStream) {
+    stopPrejoinPreview();
+    return;
+  }
+
+  try {
+    prejoinPreviewStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    const previewVideo = document.getElementById("prejoinVideo");
+    const avatar = document.getElementById("previewAvatar");
+    const btn = document.getElementById("prejoinTestBtn");
+    if (previewVideo) {
+      previewVideo.srcObject = prejoinPreviewStream;
+      previewVideo.classList.remove("hidden");
+    }
+    avatar?.classList.add("hidden");
+    if (btn) {
+      btn.textContent = "Stop Preview";
+    }
+  } catch (error) {
+    showToast("Could not access camera preview.", "warning");
+  }
+}
+
+function enterChatOnlyMode() {
+  hasStartedCall = false;
+  ensureCallLayout();
+  updateMediaButtons();
+  showToast("Joined in chat & AI Mentor mode.", "info");
 }
 
 async function startVideo(silent = false) {
@@ -851,6 +959,11 @@ async function leaveRoom() {
     localStream = null;
   }
 
+  stopPrejoinPreview();
+  clearInterval(pomodoroInterval);
+  pomodoroInterval = null;
+  pomodoroRunning = false;
+
   Object.values(peers).forEach((peer) => peer.close());
   peers = {};
   hasStartedCall = false;
@@ -966,11 +1079,19 @@ async function initializeChatPage() {
 
   bindSocket(roomId);
   await loadMessages();
+  renderPomodoroClock();
 
   const input = document.getElementById("msgInput");
   input?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       sendMessage();
+    }
+  });
+
+  const roomAiInput = document.getElementById("roomAiInput");
+  roomAiInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      sendAiPrompt("room");
     }
   });
 
@@ -1008,11 +1129,368 @@ function initializePage() {
 
   if (path === "/rooms" || path.endsWith("/rooms.html")) {
     loadRooms();
+    document.getElementById("aiDrawerInput")?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        sendAiPrompt("drawer");
+      }
+    });
   } else if (path === "/chat" || path.endsWith("/chat.html")) {
     initializeChatPage();
   } else if (path === "/moderation" || path.endsWith("/moderation.html")) {
     loadModeration();
   }
+}
+
+function selectLandingPreview(pane, button) {
+  document.querySelectorAll(".showcase-tab").forEach((tab) => tab.classList.remove("active"));
+  button?.classList.add("active");
+
+  document.getElementById("landingPreviewMentor")?.classList.toggle("hidden", pane !== "mentor");
+  document.getElementById("landingPreviewRoom")?.classList.toggle("hidden", pane !== "room");
+  document.getElementById("landingPreviewFocus")?.classList.toggle("hidden", pane !== "focus");
+}
+
+function showToast(message, tone = "info") {
+  const stack = document.getElementById("toastStack");
+  if (!stack || !message) {
+    return;
+  }
+
+  const toast = document.createElement("div");
+  toast.className = `toast-pill toast-${tone}`;
+  toast.textContent = message;
+  stack.appendChild(toast);
+
+  setTimeout(() => {
+    toast.classList.add("toast-leaving");
+    setTimeout(() => toast.remove(), 220);
+  }, 3400);
+}
+
+function formatAiMarkdown(text) {
+  let html = escapeHtml(text || "");
+  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/_([^_]+)_/g, "<em>$1</em>");
+
+  const lines = html.split(/\r?\n/);
+  let output = [];
+  let inList = false;
+
+  for (const line of lines) {
+    const bulletMatch = line.match(/^(?:-|\d+\.)\s+(.*)$/);
+    if (bulletMatch) {
+      if (!inList) {
+        output.push("<ul>");
+        inList = true;
+      }
+      output.push(`<li>${bulletMatch[1]}</li>`);
+    } else {
+      if (inList) {
+        output.push("</ul>");
+        inList = false;
+      }
+      if (line.trim()) {
+        output.push(`<p>${line}</p>`);
+      }
+    }
+  }
+
+  if (inList) {
+    output.push("</ul>");
+  }
+
+  return output.join("");
+}
+
+function addAiRoomMessage(payload) {
+  const container = document.getElementById("messages");
+  if (!container || !payload?.content) {
+    return;
+  }
+
+  const item = document.createElement("article");
+  item.className = "chat-message ai-room-card";
+  item.innerHTML = `
+    <div class="message-meta-row">
+      <span class="ai-inline-badge">✨ AI STUDY MENTOR</span>
+      <span>for ${escapeHtml(payload.askedBy || "Room")}</span>
+      <span>${formatMessageTime(payload.createdAt)}</span>
+    </div>
+    <div class="message-bubble ai-room-bubble">${formatAiMarkdown(payload.content)}</div>
+  `;
+  container.appendChild(item);
+  container.scrollTop = container.scrollHeight;
+}
+
+function insertAiPrefix() {
+  const input = document.getElementById("msgInput");
+  if (!input) {
+    return;
+  }
+  if (!input.value.trim().startsWith("@ai")) {
+    input.value = `@ai ${input.value}`.trimStart();
+  }
+  input.focus();
+}
+
+function sendStudyReaction(emoji, label) {
+  const roomId = localStorage.getItem("roomId");
+  if (!socket || !roomId) {
+    return;
+  }
+  socket.emit("studyReaction", { roomId, emoji, label });
+}
+
+function switchSidebarTab(tab) {
+  const isAi = tab === "ai";
+  document.getElementById("tabChatBtn")?.classList.toggle("active", !isAi);
+  document.getElementById("tabAiBtn")?.classList.toggle("active", isAi);
+  document.getElementById("roomChatTab")?.classList.toggle("hidden", isAi);
+  document.getElementById("aiMentorTab")?.classList.toggle("hidden", !isAi);
+}
+
+function openAiMentorTab() {
+  const panel = document.getElementById("chatPanel");
+  panel?.classList.add("chat-panel-open");
+  switchSidebarTab("ai");
+  document.getElementById("roomAiInput")?.focus();
+}
+
+function toggleAiDrawer(open) {
+  const drawer = document.getElementById("aiDrawer");
+  if (!drawer) {
+    return;
+  }
+
+  const shouldOpen = typeof open === "boolean" ? open : drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !shouldOpen);
+
+  if (shouldOpen) {
+    if (!aiHistoryLoaded) {
+      loadAiHistory();
+    }
+    document.getElementById("aiDrawerInput")?.focus();
+  }
+}
+
+function setAiMode(target, mode, button) {
+  aiModes[target] = mode;
+  const barId = target === "drawer" ? "drawerAiModes" : "roomAiModes";
+  document.querySelectorAll(`#${barId} .mode-chip`).forEach((chip) => chip.classList.remove("active"));
+  button?.classList.add("active");
+}
+
+function appendAiFeedEntry(target, { question, response, mode }) {
+  const feedId = target === "drawer" ? "aiDrawerMessages" : "roomAiMessages";
+  const feed = document.getElementById(feedId);
+  if (!feed) {
+    return;
+  }
+
+  feed.querySelector(".ai-welcome-card")?.remove();
+
+  if (question) {
+    const qNode = document.createElement("div");
+    qNode.className = "ai-entry user-entry";
+    qNode.innerHTML = `
+      <span class="ai-entry-tag">${escapeHtml((mode || "ask").toUpperCase())}</span>
+      <p>${escapeHtml(question)}</p>
+    `;
+    feed.appendChild(qNode);
+  }
+
+  const aNode = document.createElement("div");
+  aNode.className = "ai-entry bot-entry";
+  aNode.innerHTML = `
+    <div class="ai-entry-head">✨ AI Study Mentor</div>
+    <div class="ai-markdown-body">${formatAiMarkdown(response)}</div>
+  `;
+  feed.appendChild(aNode);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+async function loadAiHistory() {
+  aiHistoryLoaded = true;
+  try {
+    const history = await request("/api/ai/history");
+    if (!Array.isArray(history) || !history.length) {
+      return;
+    }
+
+    const feed = document.getElementById("aiDrawerMessages");
+    if (!feed) {
+      return;
+    }
+
+    feed.innerHTML = "";
+    history
+      .slice(0, 6)
+      .reverse()
+      .forEach((item) => {
+        appendAiFeedEntry("drawer", {
+          question: item.question,
+          response: item.response,
+          mode: "saved"
+        });
+      });
+  } catch (error) {
+    console.error("Failed to load AI history:", error);
+  }
+}
+
+async function sendAiPrompt(target, overrideQuestion = null, overrideMode = null) {
+  const inputId = target === "drawer" ? "aiDrawerInput" : "roomAiInput";
+  const btnId = target === "drawer" ? "aiDrawerSendBtn" : "roomAiSendBtn";
+  const input = document.getElementById(inputId);
+  const btn = document.getElementById(btnId);
+
+  const mode = overrideMode || aiModes[target] || "ask";
+  const question = overrideQuestion !== null ? overrideQuestion : (input?.value.trim() || "");
+
+  if (!question && mode !== "summarize") {
+    showToast("Type a question or topic for the AI Study Mentor.", "warning");
+    return;
+  }
+
+  if (overrideQuestion === null && input) {
+    input.value = "";
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "...";
+  }
+
+  try {
+    const roomId = target === "room" ? localStorage.getItem("roomId") : null;
+    const data = await request("/api/ai/ask", {
+      method: "POST",
+      body: JSON.stringify({ question, mode, roomId })
+    });
+
+    appendAiFeedEntry(target, {
+      question: question || "Summarize recent room discussion",
+      response: data.response,
+      mode: data.mode
+    });
+  } catch (error) {
+    showToast(error.message || "AI Mentor could not respond.", "warning");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Ask";
+    }
+  }
+}
+
+function submitQuickAiPrompt(target, promptText, mode = null) {
+  if (mode) {
+    aiModes[target] = mode;
+    const barId = target === "drawer" ? "drawerAiModes" : "roomAiModes";
+    document.querySelectorAll(`#${barId} .mode-chip`).forEach((chip) => {
+      const chipText = chip.textContent.toLowerCase();
+      chip.classList.toggle("active", chipText.includes(mode));
+    });
+  }
+  sendAiPrompt(target, promptText, mode);
+}
+
+function renderPomodoroClock() {
+  const clock = document.getElementById("pomodoroClock");
+  const label = document.getElementById("pomodoroLabel");
+  const toggleBtn = document.getElementById("pomodoroToggleBtn");
+  const sessions = document.getElementById("pomodoroSessions");
+
+  const mins = String(Math.floor(pomodoroSecondsLeft / 60)).padStart(2, "0");
+  const secs = String(pomodoroSecondsLeft % 60).padStart(2, "0");
+
+  if (clock) {
+    clock.textContent = `${mins}:${secs}`;
+  }
+  if (label) {
+    label.textContent = pomodoroModeLabel;
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = pomodoroRunning ? "Pause" : "Start";
+  }
+  if (sessions) {
+    sessions.textContent = `${pomodoroCompletedSessions} done`;
+  }
+}
+
+function playFocusChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      return;
+    }
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.45);
+  } catch (error) {
+    // Audio playback optional
+  }
+}
+
+function setPomodoroPreset(minutes, label, button) {
+  clearInterval(pomodoroInterval);
+  pomodoroInterval = null;
+  pomodoroRunning = false;
+  pomodoroPresetMinutes = minutes;
+  pomodoroModeLabel = label;
+  pomodoroSecondsLeft = minutes * 60;
+
+  document.querySelectorAll(".pomo-mode").forEach((btn) => btn.classList.remove("active"));
+  button?.classList.add("active");
+  renderPomodoroClock();
+}
+
+function togglePomodoro() {
+  if (pomodoroRunning) {
+    clearInterval(pomodoroInterval);
+    pomodoroInterval = null;
+    pomodoroRunning = false;
+    renderPomodoroClock();
+    return;
+  }
+
+  pomodoroRunning = true;
+  renderPomodoroClock();
+
+  pomodoroInterval = setInterval(() => {
+    pomodoroSecondsLeft -= 1;
+    if (pomodoroSecondsLeft <= 0) {
+      clearInterval(pomodoroInterval);
+      pomodoroInterval = null;
+      pomodoroRunning = false;
+      pomodoroSecondsLeft = 0;
+      if (pomodoroModeLabel === "Focus") {
+        pomodoroCompletedSessions += 1;
+      }
+      playFocusChime();
+      showToast(`${pomodoroModeLabel} sprint finished!`, "info");
+      addSystemMessage(`⏱️ ${pomodoroModeLabel} timer finished (${pomodoroPresetMinutes}m).`);
+    }
+    renderPomodoroClock();
+  }, 1000);
+}
+
+function resetPomodoro() {
+  clearInterval(pomodoroInterval);
+  pomodoroInterval = null;
+  pomodoroRunning = false;
+  pomodoroSecondsLeft = pomodoroPresetMinutes * 60;
+  renderPomodoroClock();
 }
 
 document.addEventListener("DOMContentLoaded", initializePage);
